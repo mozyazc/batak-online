@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <title>Gömmeli Batak - Masa Görünümü</title>
+  <style>
+    body {
+      background-color: #0d1117;
+      color: #e6edf3;
+      font-family: Arial, sans-serif;
+      text-align: center;
+      margin: 0;
+      padding: 0;
+    }
+    h1 {
+      margin-top: 20px;
+    }
+    button {
+      background-color: #238636;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 16px;
+    }
+    button:hover {
+      background-color: #2ea043;
+    }
+    .table {
+      display: grid;
+      grid-template-areas:
+        ". player2 ."
+        "player1 center player3"
+        ". buried .";
+      grid-template-columns: 1fr 1fr 1fr;
+      grid-gap: 20px;
+      justify-items: center;
+      align-items: center;
+      height: 80vh;
+      margin-top: 20px;
+    }
+    .player {
+      background-color: #161b22;
+      border-radius: 12px;
+      padding: 10px;
+      width: 80%;
+      min-height: 80px;
+    }
+    .card {
+      display: inline-block;
+      background-color: white;
+      color: black;
+      border-radius: 6px;
+      width: 40px;
+      height: 60px;
+      line-height: 60px;
+      margin: 2px;
+      font-weight: bold;
+      text-align: center;
+      font-size: 14px;
+    }
+    .heart, .diamond { color: red; }
+    .spade, .club { color: black; }
+  </style>
+</head>
+<body>
+  <h1>Gömmeli Batak - Masa Görünümü</h1>
+  <button id="startBtn">Oyunu Başlat</button>
+
+  <div class="table">
+    <div class="player" id="player1" style="grid-area: player1;"></div>
+    <div class="player" id="player2" style="grid-area: player2;"></div>
+    <div class="player" id="player3" style="grid-area: player3;"></div>
+    <div class="player" id="center" style="grid-area: buried;"></div>
+  </div>
+<script>
+  const BASE = location.origin + "/BatakGameBackk";
+
+  const symbolMap = { "KUPA":"♥", "KARO":"♦", "SINEK":"♣", "MACA":"♠" };
+
+  function createCard(card) {
+    const div = document.createElement("div");
+    const suit = card.suit;
+    const rank = card.rank.replace("_", "");
+    div.classList.add("card");
+    if (suit === "KUPA" || suit === "KARO") div.classList.add("heart");
+    else div.classList.add("spade");
+    div.textContent = rank + symbolMap[suit];
+    return div;
+  }
+
+  function displayCards(containerId, cards) {
+    const container = document.getElementById(containerId);
+    container.innerHTML = "";
+    cards.forEach(c => container.appendChild(createCard(c)));
+  }
+
+  function setPlayerBox(id, text) {
+    const el = document.getElementById(id);
+    el.innerHTML = `<div>${text}</div>`;
+  }
+
+  function getPlayerId() {
+    return localStorage.getItem("playerId");
+  }
+  function setPlayerId(pid) {
+    localStorage.setItem("playerId", pid);
+  }
+  function setSeat(seat) {
+    localStorage.setItem("seat", String(seat));
+  }
+
+  async function join() {
+    const existing = getPlayerId();
+    const name = prompt("Adın?", "Player") || "Player";
+
+    const res = await fetch(BASE + "/join", {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({ playerId: existing, name })
+    });
+    const data = await res.json();
+    if (data.error) {
+      alert(data.error);
+      return;
+    }
+
+    setPlayerId(data.playerId);
+    setSeat(data.seat);
+
+    // player kutularını başlangıçta yaz
+    renderLobbyOrPublic(data.players, data.phase);
+  }
+
+  function renderLobbyOrPublic(players, phase) {
+    // players: [{seat,name,handSize}]
+    // Basit şekilde seat'e göre yerleştir
+    const bySeat = {};
+    (players || []).forEach(p => bySeat[p.seat] = p);
+
+    setPlayerBox("player1", bySeat[1] ? `Seat1: ${bySeat[1].name} (kart: ${bySeat[1].handSize})` : "Seat1: boş");
+    setPlayerBox("player2", bySeat[2] ? `Seat2: ${bySeat[2].name} (kart: ${bySeat[2].handSize})` : "Seat2: boş");
+    setPlayerBox("player3", bySeat[3] ? `Seat3: ${bySeat[3].name} (kart: ${bySeat[3].handSize})` : "Seat3: boş");
+
+    setPlayerBox("center", `Durum: ${phase} | Gömü: ?`);
+  }
+
+  async function refreshState() {
+    const pid = getPlayerId();
+    if (!pid) return;
+
+    const res = await fetch(`${BASE}/state?playerId=${encodeURIComponent(pid)}`);
+    const data = await res.json();
+    if (data.error) {
+      // örn join olmadan state çekilirse
+      return;
+    }
+
+    // public info
+    renderLobbyOrPublic(data.players, data.phase);
+    document.getElementById("center").innerHTML = `Durum: ${data.phase} | Gömü kart sayısı: ${data.buriedCount}`;
+
+    // sadece kendi elini gösterelim:
+    // Hangi seat'teysen, o kutuya kartları basalım.
+    const seat = Number(localStorage.getItem("seat"));
+    const hand = data.yourHand || [];
+
+    if (seat === 1) displayCards("player1", hand);
+    if (seat === 2) displayCards("player2", hand);
+    if (seat === 3) displayCards("player3", hand);
+  }
+
+  document.getElementById("startBtn").addEventListener("click", async () => {
+    try {
+      const pid = getPlayerId();
+      if (!pid) {
+        alert("Önce oyuna katılmalısın (sayfayı yenile veya join çalışmadı).");
+        return;
+      }
+      const res = await fetch(BASE + "/start", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ playerId: pid })
+      });
+      const data = await res.json();
+      if (data.error) {
+        alert(data.error);
+        return;
+      }
+      await refreshState();
+    } catch (e) {
+      alert("Sunucu hatası: " + e.message);
+    }
+  });
+
+  // Sayfa açılınca join ol
+  join().then(() => {
+    // 1 saniyede bir state çek (WebSocket yoksa böyle)
+    setInterval(refreshState, 1000);
+  });
+</script>
+
+
+</body>
+</html>
